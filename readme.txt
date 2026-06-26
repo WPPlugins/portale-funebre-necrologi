@@ -1,0 +1,50 @@
+=== Portale Funebre Necrologi ===
+Contributors: digitaliasrl
+Tags: obituaries, condolences, funeral, memorials, necrologi
+Requires at least: 6.0
+Tested up to: 7.0
+Requires PHP: 7.4
+Stable tag: 1.0
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Display and manage PortaleFunebre obituaries directly from your WordPress website.
+
+== Description ==
+
+Display and manage PortaleFunebre obituaries directly from your WordPress website.
+
+== External services ==
+
+This plugin connects to PortaleFunebre to retrieve and display obituary data, ceremony information, images, statistics, and condolence settings configured for the connected account. It sends the configured client ID and API key when the site requests obituary lists, single obituary data, or statistics.
+
+When a visitor submits a condolence message, the plugin sends the submitted form data to PortaleFunebre, including the obituary slug, selected delivery type, first name, last name, email address, phone number, and message text. The plugin also creates optional WhatsApp share/contact links using WhatsApp URLs when WhatsApp condolences or sharing are enabled for an obituary.
+
+PortaleFunebre is provided by Digitalia Srl. Service information and terms: https://portalefunebre.com/ . Privacy Policy: https://digitalia.srl/dichiarazione-sulla-privacy-ue/ .
+
+WhatsApp is provided by WhatsApp LLC/Meta. Terms: https://www.whatsapp.com/legal/terms-of-service . Privacy Policy: https://www.whatsapp.com/legal/privacy-policy .
+
+== Installation ==
+
+1. Upload the plugin directly, or install it from the WordPress plugin's page.
+2. Activate the plugin within the 'Plugin' page in WordPress.
+3. Use the plugin by the menu in the WordPress backend admin.
+
+== Frequently Asked Questions ==
+
+= How Does Portale Funebre Necrologi Work? =
+
+It offers an API Interface for linking PortaleFunebre directly to your website.
+
+= Where can i get in touch to receive support? =
+
+To receive support, contact us at [support@portalefunebre.com](mailto:support@portalefunebre.com).
+
+== Changelog ==
+
+= 1.0 =
+* First plugin version.
+* PortaleFunebre API integration
+* Stats displaying
+* Single and List Obits display
+* Add various display settings
