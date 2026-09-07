@@ -53,6 +53,39 @@ window.DgNecrologi = new function () {
         return out;
     };
 
+    let get_data_decesso_time = function (necro) {
+        let data_morte = necro && necro.dati_defunto ? necro.dati_defunto.data_morte : null;
+        let time = data_morte ? (new Date(data_morte)).getTime() : NaN;
+        return Number.isNaN(time) ? null : time;
+    };
+
+    this.ordina_necrologi_lista = function (necrologi) {
+        if (!Array.isArray(necrologi) || !settings || !settings.ordine_lista) {
+            return necrologi;
+        }
+
+        return necrologi.sort(function (a, b) {
+            switch (settings.ordine_lista) {
+                case 'alfabetico_asc':
+                    return (a.nome_defunto || '').localeCompare((b.nome_defunto || ''), 'it', { sensitivity: 'base' });
+                case 'alfabetico_desc':
+                    return (b.nome_defunto || '').localeCompare((a.nome_defunto || ''), 'it', { sensitivity: 'base' });
+                case 'data_decesso_asc':
+                case 'data_decesso_desc':
+                    let aTime = get_data_decesso_time(a);
+                    let bTime = get_data_decesso_time(b);
+
+                    if (aTime === null && bTime === null) { return 0; }
+                    if (aTime === null) { return 1; }
+                    if (bTime === null) { return -1; }
+
+                    return (settings.ordine_lista === 'data_decesso_desc') ? bTime - aTime : aTime - bTime;
+            }
+
+            return 0;
+        });
+    };
+
     let scheda_donazioni = function (dati) {
 
         if (!dati.ente_donazione && !dati.iban_donazione && !dati.codfisc_donazione) { return ''; }
@@ -237,7 +270,7 @@ window.DgNecrologi = new function () {
         let defunto   = necro.dati_defunto;
 
         if (settings.defunto_in_hero == "1") {
-            nomeDefunto  = necroContent.querySelector('.necro-hero-section h1');
+            nomeDefunto  = necroContent.querySelector('.necro-hero-section .titolo-hero');
         }
 
         let titolo_cerimonia = (necro && necro.nome_defunto) ? necro.nome_defunto : '';
@@ -291,7 +324,10 @@ window.DgNecrologi = new function () {
             }
         }
 
-        nomeDefunto.innerText = titolo_cerimonia;
+        if (nomeDefunto) {
+            nomeDefunto.innerText = titolo_cerimonia;
+        }
+        
 
         if (necro.thumbnail) {
             let immagine = get_img_url(necro.thumbnail);
@@ -390,9 +426,9 @@ window.DgNecrologi = new function () {
 jQuery(document).ready(function ($) {
 
     let crea_embed_map = function (indirizzo, zoomL) {
-        let econded_ind = indirizzo.replaceAll(',', '').replaceAll(' ', '%20');
+        let econded_ind = encodeURIComponent(indirizzo.replaceAll(',', ''));
         if (!zoomL) { zoomL = 14; }
-        let map_url = 'https://maps.google.com/maps?width=100%25&amp;height=450&amp;hl=en&amp;q=' + econded_ind + '&amp;t=&amp;z=' + zoomL + '&amp;ie=UTF8&amp;iwloc=B&amp;output=embed';
+        let map_url = 'https://maps.google.com/maps?width=100%25&amp;height=450&amp;hl=it&amp;q=' + econded_ind + '&amp;t=&amp;z=' + zoomL + '&amp;ie=UTF8&amp;iwloc=B&amp;output=embed';
         return '<iframe src="' + map_url + '" width="100%" height="450" style="border:0;" frameborder="0" scrolling="no" marginheight="0" marginwidth="0" allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>';
     };
 
@@ -405,6 +441,7 @@ jQuery(document).ready(function ($) {
         };
 
         DgPlugin.ajax('get_lista_necrologi', function (cerimonie) {
+            cerimonie = DgNecrologi.ordina_necrologi_lista(cerimonie);
             for (let i in cerimonie) {
                 if (cerimonie[i].nome_defunto) {
                     let n_div = DgNecrologi.crea_necrologio_loop(cerimonie[i]);
