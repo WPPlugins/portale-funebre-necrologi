@@ -37,7 +37,9 @@ window.DgNecrologi = new function () {
 
     let get_img_url = function (img_name) { return DgPlugin.get_var('necro_img_url')+img_name; };
     let get_necro_url = function (necro_slug) {
-        let single = DgNecrologi.slugs.slug_singolo;
+        // Stesso URL canonico generato lato server.
+        let modello = DgPlugin.get_var('necrologio_url_modello');
+        if (modello) { return modello.replace('%slug%', encodeURIComponent(necro_slug)); }
         return DgPlugin.get_var('necrologio_url')+'/'+necro_slug;
     };
 
@@ -47,8 +49,24 @@ window.DgNecrologi = new function () {
         let out = {};
         $form.find('input, select, textarea').each(function () {
             let kname = this.getAttribute('name');
-            let value = this.value;
-            out[kname] = value;
+            if (!kname) { return; }
+            let type = this.getAttribute('type');
+            if (type === 'checkbox' && kname.slice(-2) === '[]') {
+                let k = kname.slice(0, -2);
+                out[k] = out[k] || [];
+                if (this.checked) { out[k].push(this.value); }
+                return;
+            }
+            if (type === 'checkbox') {
+                out[kname] = this.checked ? this.value : '';
+                return;
+            }
+            if (type === 'radio') {
+                if (this.checked) { out[kname] = this.value; }
+                else if (!(kname in out)) { out[kname] = ''; }
+                return;
+            }
+            out[kname] = this.value;
         });
         return out;
     };
@@ -297,6 +315,35 @@ window.DgNecrologi = new function () {
 
         }
 
+        DgNecrologi.stato_cordogli(necro);
+        DgNecrologi.riempi_donazioni(sezioneDona, necro);
+
+        if (nomeDefunto) {
+            nomeDefunto.innerText = titolo_cerimonia;
+        }
+        
+
+        if (necro.thumbnail) {
+            let immagine = get_img_url(necro.thumbnail);
+            fotoDefunto.innerHTML = '<a href="'+immagine+'" target="_blank"><img src="'+immagine+'"/></a>';
+        }
+        if (necro.testo) {
+            TESTO_NECROLOGIO += necro.testo;
+        }
+
+        testoDefunto.innerHTML = TESTO_NECROLOGIO;
+
+        // Il form puo' mancare se la raccolta dei cordogli e' disattivata.
+        let sluggerInput = document.querySelector('.cordo-form-wrapper form input[name="slug"]');
+        if (sluggerInput) { sluggerInput.value = necro.slug; }
+
+        return singolo;
+
+    };
+
+    // Quale form di cordoglio aprire, in base ai canali abilitati sul portale.
+    this.stato_cordogli = function (necro) {
+
         let mono      = (necro.cordogli.whatsapp ^ necro.cordogli.email ^ necro.cordogli.pdf) ? true : false;
         let nessuno   = !necro.cordogli.whatsapp && !necro.cordogli.email && !necro.cordogli.pdf;
         let tipo_mono = '';
@@ -315,35 +362,18 @@ window.DgNecrologi = new function () {
         singolo.mono_tipo            = tipo_mono;
         singolo.has_nessun_cordoglio = nessuno;
 
-        if (settings.mostra_donazioni) {
-            let donacode = scheda_donazioni(necro.donazioni);
-            if (donacode) {
-                sezioneDona.innerHTML = donacode;
-            } else {
-                sezioneDona.remove();
-            }
-        }
-
-        if (nomeDefunto) {
-            nomeDefunto.innerText = titolo_cerimonia;
-        }
-        
-
-        if (necro.thumbnail) {
-            let immagine = get_img_url(necro.thumbnail);
-            fotoDefunto.innerHTML = '<a href="'+immagine+'" target="_blank"><img src="'+immagine+'"/></a>';
-        }
-        if (necro.testo) {
-            TESTO_NECROLOGIO += necro.testo;
-        }
-
-        testoDefunto.innerHTML = TESTO_NECROLOGIO;
-
-        let sluggerInput = document.querySelector('.cordo-form-wrapper form input[name="slug"]');
-        sluggerInput.value = necro.slug;
-
         return singolo;
-        
+    };
+
+    // La scheda donazioni viene sempre inserita dal JavaScript: l'IBAN non e' nell'HTML indicizzabile.
+    this.riempi_donazioni = function (sezioneDona, necro) {
+        if (!sezioneDona || !settings.mostra_donazioni) { return; }
+        let donacode = necro.donazioni ? scheda_donazioni(necro.donazioni) : '';
+        if (donacode) {
+            sezioneDona.innerHTML = donacode;
+        } else {
+            sezioneDona.remove();
+        }
     };
 
 
@@ -355,39 +385,57 @@ window.DgNecrologi = new function () {
 
     let convalida_form = function ($form) {
 
-        let is_valid = true;
+        let mex = '';
+
+        let testi = {
+            required: $form.attr('data-msg-required') || '{campo} è un campo obbligatorio',
+            email:    $form.attr('data-msg-email') || 'l\'email inserita è in un formato non valido',
+            privacy:  $form.attr('data-msg-privacy') || 'Devi prima accettare la privacy policy!'
+        };
 
         $form.find('.convalidazione').html('<div class="dg_spinner"></div>');
 
-        $form.find('input[required], textarea[required], select[required]').each(function () {
-            if (!is_valid) { return; }
-            let mex = '';
-            
-            if (!this.id) {
-                if (this.checked) { return; }
-                is_valid = false;
-                mex ='Devi prima accettare la privacy policy!';
-            } else {
-                if (this.value) { 
-                    if (this.getAttribute('type') == 'email') {
-                        if (validaMail(this.value)) { return; }
-                        else {
-                            mex ='l\'email inserita è in un formato non valido';
-                            is_valid = false;
-                        }
-                    } else {
-                        return;
+        $form.find('.pfn-cf-field').each(function () {
+            if (mex) { return; }
 
-                    }
-                }
-                is_valid = false;
-                if (!mex) {
-                    let campo = $form.find('label[for="'+this.id+'"]').text();
-                    mex = campo+' è un campo obbligatorio';
-                }
+            let $campo    = jQuery(this);
+            let tipo      = $campo.attr('data-type');
+            let required  = $campo.attr('data-required') === '1';
+            let etichetta = $campo.attr('data-label') || '';
+
+            if (tipo === 'heading' || tipo === 'paragraph') { return; }
+
+            let manca = function () {
+                mex = ($campo.attr('data-key') === 'privacy') ? testi.privacy : testi.required.replace('{campo}', etichetta);
+            };
+
+            if (tipo === 'consent' || tipo === 'radio' || tipo === 'checkboxes') {
+                if (required && !$campo.find('input:checked').length) { manca(); }
+                return;
             }
-            $form.find('.convalidazione').html('<h4 class="messaggio-error">'+mex+'</h4>');
+
+            let input = $campo.find('input, select, textarea').get(0);
+            if (!input) { return; }
+
+            let valore = String(input.value || '').trim();
+
+            if (!valore) {
+                if (required) { manca(); }
+                return;
+            }
+
+            if (tipo === 'email' && !validaMail(valore)) {
+                mex = testi.email;
+            } else if (input.checkValidity && !input.checkValidity()) {
+                mex = etichetta + ': ' + input.validationMessage;
+            }
         });
+
+        let is_valid = !mex;
+
+        if (mex) {
+            $form.find('.convalidazione').empty().append(jQuery('<h4 class="messaggio-error"></h4>').text(mex));
+        }
 
         if (is_valid) {
             $form.find('button.invia-a-api').removeClass('disabled');
@@ -408,13 +456,23 @@ window.DgNecrologi = new function () {
 
             let dati = raccogli_dati_cordoglio($form);
             
+            let esito = function (classe, tag, titolo, testo) {
+                let $box = jQuery('<div class="necrologi-loader"></div>');
+                $box.append(jQuery('<' + tag + '></' + tag + '>').addClass(classe).text(titolo));
+                $box.append(jQuery('<p></p>').text(testo));
+                $form.find('.input-content').empty().append($box);
+            };
+
             DgPlugin.ajax('invia_cordoglio_api',function (res) {
-                if (res.status == 'success') {
-                    $form.find('.input-content').html('<div class="necrologi-loader"><h2 class="messaggio-success">Invio riuscito</h2><p>Il tuo cordoglio è stato inviato. Grazie</p></div>');
+                if (res && res.status == 'success') {
+                    esito('messaggio-success', 'h2', $form.attr('data-success-title') || 'Invio riuscito', $form.attr('data-success-text') || 'Il tuo cordoglio è stato inviato. Grazie');
+                } else if (res && res.validazione) {
+                    // Convalida lato server fallita: il form resta compilato.
+                    $form.find('.convalidazione').empty().append(jQuery('<h4 class="messaggio-error"></h4>').text(res.validazione));
                 } else {
-                    $form.find('.input-content').html('<div class="necrologi-loader"><h1 class="messaggio-error">Errore</h1><p>Abbiamo riscontrato un errore. Si prega di riprovare piu tardi</p></div>');
+                    esito('messaggio-error', 'h1', $form.attr('data-error-title') || 'Errore', $form.attr('data-error-text') || 'Abbiamo riscontrato un errore. Si prega di riprovare piu tardi');
                 }
-                
+
             },dati);
 
         }
@@ -440,16 +498,19 @@ jQuery(document).ready(function ($) {
             slug_singolo: $looper.data('slug-singolo')
         };
 
-        DgPlugin.ajax('get_lista_necrologi', function (cerimonie) {
-            cerimonie = DgNecrologi.ordina_necrologi_lista(cerimonie);
-            for (let i in cerimonie) {
-                if (cerimonie[i].nome_defunto) {
-                    let n_div = DgNecrologi.crea_necrologio_loop(cerimonie[i]);
-                    $looper.append(n_div);
+        // Box gia' generati lato server: non serve caricarli.
+        if ($looper.attr('data-pfn-rendered') !== '1') {
+            DgPlugin.ajax('get_lista_necrologi', function (cerimonie) {
+                cerimonie = DgNecrologi.ordina_necrologi_lista(cerimonie);
+                for (let i in cerimonie) {
+                    if (cerimonie[i].nome_defunto) {
+                        let n_div = DgNecrologi.crea_necrologio_loop(cerimonie[i]);
+                        $looper.append(n_div);
+                    }
                 }
-            }
-            $loader.css({display: 'none'});
-        });
+                $loader.css({display: 'none'});
+            });
+        }
 
         if ($looper.data('tipo-vis') === 'grid' && $looper.hasClass('slider') && typeof $looper.slick === 'function') {
             $looper.slick({
@@ -480,13 +541,7 @@ jQuery(document).ready(function ($) {
             slug_singolo: $looper.data('slug-singolo')
         };
 
-        DgPlugin.ajax('get_anteprima_necrologi', function (cerimonie) {
-            for (let i in cerimonie) {
-                if (cerimonie[i].nome_defunto) {
-                    let n_div = DgNecrologi.crea_necrologio_slide(cerimonie[i]);
-                    $looper.append(n_div);
-                }
-            }
+        let avvia_slider = function () {
 
             $loader.css({display: 'none'});
 
@@ -507,6 +562,22 @@ jQuery(document).ready(function ($) {
                     ]
                 });
             }
+        };
+
+        // Slide gia' generate lato server: si avvia direttamente lo slider.
+        if ($looper.attr('data-pfn-rendered') === '1') {
+            avvia_slider();
+            return;
+        }
+
+        DgPlugin.ajax('get_anteprima_necrologi', function (cerimonie) {
+            for (let i in cerimonie) {
+                if (cerimonie[i].nome_defunto) {
+                    let n_div = DgNecrologi.crea_necrologio_slide(cerimonie[i]);
+                    $looper.append(n_div);
+                }
+            }
+            avvia_slider();
         });
     });
 
@@ -517,22 +588,26 @@ jQuery(document).ready(function ($) {
         let slug = $post.data('slug-necrologio');
         let noPopUp = $post.data('no-popup') == 1;
 
-        DgPlugin.ajax('get_necrologio_singolo', function (cerimonia) {
-            if (!cerimonia) {
-                window.location = $post.data('not-found-url');
-                return;
-            }
-
-            let agenzia = 'Onoranze Funebri';
-
-            if (cerimonia.agenzia && cerimonia.agenzia.ragione_sociale) {
-                agenzia = cerimonia.agenzia.ragione_sociale;
-            }
-
-            document.title = cerimonia.nome_defunto + ' - ' + agenzia;
+        // prerenderizzato: contenuto gia' generato lato server, qui si attivano solo le parti interattive.
+        let attiva_necrologio = function (cerimonia, prerenderizzato) {
 
             let $formCord = $post.find('.cordo-form-wrapper');
-            let dati_necro = DgNecrologi.crea_necrologio_singolo(cerimonia);
+            let dati_necro;
+
+            if (prerenderizzato) {
+                dati_necro = DgNecrologi.stato_cordogli(cerimonia);
+                DgNecrologi.riempi_donazioni($post.find('.sezione-donazioni').get(0), cerimonia);
+            } else {
+                let agenzia = 'Onoranze Funebri';
+
+                if (cerimonia.agenzia && cerimonia.agenzia.ragione_sociale) {
+                    agenzia = cerimonia.agenzia.ragione_sociale;
+                }
+
+                document.title = cerimonia.nome_defunto + ' - ' + agenzia;
+
+                dati_necro = DgNecrologi.crea_necrologio_singolo(cerimonia);
+            }
 
             if (noPopUp) {
                 $formCord.attr('active', dati_necro.mono_tipo);
@@ -595,7 +670,10 @@ jQuery(document).ready(function ($) {
 
             $post.fadeIn();
 
-            const shareUrl = $post.data('share-url');
+            // Link aggiuntivi e condivisione sono gia' nell'HTML generato lato server.
+            if (prerenderizzato) { return; }
+
+            const shareUrl = encodeURIComponent($post.data('share-url'));
 
             if (cerimonia.lista_links && cerimonia.lista_links.length > 0) {
                 let $cusLinkSec = $post.find('div.custom-links');
@@ -611,6 +689,25 @@ jQuery(document).ready(function ($) {
                 $post.find('.share-on.wa').attr('href', `https://wa.me/?text=${shareUrl}`);
                 $post.find('.share-on.tw').attr('href', `https://x.com/intent/post?text=${shareUrl}`);
             });
+        };
+
+        let datiPagina = $post.find('script.pfn-necrologio-dati').first();
+
+        if (datiPagina.length) {
+            let dati = null;
+            try { dati = JSON.parse(datiPagina.text()); } catch (e) { dati = null; }
+            if (dati) {
+                attiva_necrologio(dati, true);
+                return;
+            }
+        }
+
+        DgPlugin.ajax('get_necrologio_singolo', function (cerimonia) {
+            if (!cerimonia) {
+                window.location = $post.data('not-found-url');
+                return;
+            }
+            attiva_necrologio(cerimonia, false);
         }, { slug: slug });
     });
 
