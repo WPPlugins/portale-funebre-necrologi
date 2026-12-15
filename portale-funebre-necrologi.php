@@ -1,11 +1,14 @@
 <?php /*
 Plugin Name: Portale Funebre Necrologi
-Plugin URI: http://www.portalefunebre.com
+Plugin URI: https://www.portalefunebre.com
 Description: Gestione dei necrologi sul tuo sito.
-Version: 1.1.4
+Version: 1.1.5
+Requires at least: 6.0
+Requires PHP: 7.4
 Author: Digitalia Srl
 Author URI: https://digitalia.srl
-License: GPL2
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
 */
 
 if (!defined('ABSPATH')) { exit; }
@@ -19,6 +22,7 @@ if (!class_exists('PortaleFunebreNecrologi_API')) {
 }
 
 require_once plugin_dir_path(__FILE__) . 'inc/form_cordoglio.php';
+require_once plugin_dir_path(__FILE__) . 'inc/email_ringraziamento.php';
 require_once plugin_dir_path(__FILE__) . 'inc/necrologi_repository.php';
 require_once plugin_dir_path(__FILE__) . 'inc/necrologio.php';
 require_once plugin_dir_path(__FILE__) . 'inc/render.php';
@@ -48,6 +52,19 @@ add_action('admin_enqueue_scripts', function ($hook) {
     wp_enqueue_style('dashicons');
     wp_enqueue_style('portale-funebre-necrologi-form-editor', $url . 'form-editor.css', [], filemtime($dir . 'form-editor.css'));
     wp_enqueue_script('portale-funebre-necrologi-form-editor', $url . 'form-editor.js', ['jquery', 'jquery-ui-sortable'], filemtime($dir . 'form-editor.js'), true);
+});
+
+// Editor dell'email di ringraziamento: solo nella pagina Impostazioni del plugin.
+add_action('admin_enqueue_scripts', function ($hook) {
+
+    if (strpos($hook, 'portale-funebre-necrologi-impostazioni') === false) { return; }
+
+    $dir = plugin_dir_path(__FILE__) . 'scripts/';
+    $url = plugin_dir_url(__FILE__) . 'scripts/';
+
+    wp_enqueue_style('portale-funebre-necrologi-email-editor', $url . 'email-editor.css', [], filemtime($dir . 'email-editor.css'));
+    wp_enqueue_script('portale-funebre-necrologi-email-editor', $url . 'email-editor.js', ['jquery'], filemtime($dir . 'email-editor.js'), true);
+    wp_localize_script('portale-funebre-necrologi-email-editor', 'pfnEmailEditor', PortaleFunebreNecrologi_EmailRingraziamento::DatiEditor(PortaleFunebreNecrologi::GetImpostazioni()));
 });
 
 // Pagina "Necrologi": tabella e pagina del singolo necrologio.
@@ -82,10 +99,15 @@ add_action('template_redirect', function () {
         $url_string  = (trim(wp_parse_url($request_uri, PHP_URL_PATH), '/'));
 
         $url_routes = explode('/',$url_string);
-        // Controlla se la route è "portalefunebre"
-        if (isset($url_routes[1]) &&  $url_routes[1] === 'ofadmin') {
-            // Reindirizza alla URL desiderata
-            wp_safe_redirect('https://www.portalefunebre.com/login');
+        // Vecchio accesso al gestionale ({pagina}/ofadmin): porta al login del portale.
+        if (isset($url_routes[1]) && $url_routes[1] === 'ofadmin') {
+            // wp_safe_redirect() accetta solo gli host consentiti: senza questo
+            // filtro rimanderebbe alla bacheca di WordPress invece che al portale.
+            add_filter('allowed_redirect_hosts', function ($hosts) {
+                $hosts[] = 'www.portalefunebre.com';
+                return $hosts;
+            });
+            wp_safe_redirect('https://www.portalefunebre.com/login', 302, 'Portale Funebre Necrologi');
             exit;
         }
 
@@ -390,6 +412,15 @@ PortaleFunebreNecrologi::add_ajax_call('aggiorna_necrologio', function ($var) {
     return array_merge(['stato' => 'aggiornato'], PortaleFunebreNecrologi_Render::PartiSingolo(new PortaleFunebreNecrologi_Necrologio($dati)));
 }, true);
 
+/*
+ * Nonce nuovo per l'invio del cordoglio: la pagina puo' arrivare da una cache
+ * di pagina piu' vecchia della durata del nonce. Lo script lo chiede quando
+ * l'invio viene rifiutato per nonce scaduto e poi riprova.
+ */
+PortaleFunebreNecrologi::add_ajax_call('rinnova_nonce', function () {
+    return ['nonce' => wp_create_nonce('portale_funebre_necrologi_ajax')];
+}, true);
+
 PortaleFunebreNecrologi::add_ajax_call('invia_cordoglio_api', function ($var) {
     if (!PortaleFunebreNecrologi::$inInst) { return; }
 
@@ -404,14 +435,28 @@ PortaleFunebreNecrologi::add_ajax_call('invia_cordoglio_api', function ($var) {
     $errore = PortaleFunebreNecrologi_FormCordoglio::Valida($form, $var, $privacy_url);
     if ($errore) { return ['status' => 'error', 'validazione' => $errore]; }
 
-    $api = new PortaleFunebreNecrologi_API();
-    return $api->InviaCordoglio(PortaleFunebreNecrologi_FormCordoglio::PreparaInvio($form, $var, $privacy_url));
+    // Bot (campo trappola compilato): si finge un invio riuscito, senza contattare il portale.
+    $spam = PortaleFunebreNecrologi_FormCordoglio::Antispam($var);
+    if ($spam === 'trappola') { return ['status' => 'success']; }
+    if ($spam !== '') { return ['status' => 'error', 'validazione' => $spam]; }
+
+    $dati_invio = PortaleFunebreNecrologi_FormCordoglio::PreparaInvio($form, $var, $privacy_url);
+
+    $api   = new PortaleFunebreNecrologi_API();
+    $esito = $api->InviaCordoglio($dati_invio);
+
+    // Cordoglio ricevuto dal portale: email di ringraziamento, se attiva (parte dopo la risposta).
+    if (is_object($esito) && isset($esito->status) && $esito->status === 'success') {
+        PortaleFunebreNecrologi_EmailRingraziamento::DopoCordoglio($impostazioni, $dati_invio);
+    }
+
+    return $esito;
 });
 
 new PortaleFunebreNecrologi;
 
 
-$necro_settings_array = PortaleFunebreNecrologi::GetImpostazioni()->toArray();
+$necro_settings_array = PortaleFunebreNecrologi::GetImpostazioni()->ToArray();
 unset($necro_settings_array['api_key']);
 unset($necro_settings_array['client_id']);
 unset($necro_settings_array['form_cordoglio']); // il form viene renderizzato lato server
@@ -419,7 +464,7 @@ unset($necro_settings_array['form_cordoglio']); // il form viene renderizzato la
 PortaleFunebreNecrologi\PluginBase::add_js_variables([
     'necro_settings' => $necro_settings_array,
     'necro_img_url'  => PortaleFunebreNecrologi_API::GetImgUrl(''),
-    'necrologio_url' => get_site_url().'/'.PortaleFunebreNecrologi::GetImpostazioni()['slug_singolo'],
+    'necrologio_url' => get_site_url().'/'.(PortaleFunebreNecrologi::GetImpostazioni()['slug_singolo'] ?: 'necrologio'),
 ]);
 
 // URL canonico del necrologio (%slug% viene sostituito) per i link generati in JavaScript.
@@ -431,7 +476,7 @@ add_action('wp_enqueue_scripts', function () {
 }, 5);
 
 function portale_funebre_necrologi_num_cols() {
-    $num_cols = PortaleFunebreNecrologi::GetImpostazioni()['num_cols'];
+    $num_cols = max(1, (int) PortaleFunebreNecrologi::GetImpostazioni()['num_cols']);
     $out = [];
     for ($i=0; $i<$num_cols; $i++) { array_push($out, '1fr'); }
     return implode(' ',$out);
